@@ -228,7 +228,7 @@ ${Object.entries(F.USERS)
     if (path === "/rest/v1.0/folders" && projectParam === pid) return send(res, 200, F.rootFolder);
     if (path === "/rest/v1.0/folders/3002" && projectParam === pid) return send(res, 200, F.drawingsFolder);
     if (path === "/rest/v1.0/files/4001" && projectParam === pid) return send(res, 200, F.file4001);
-    if (path === `/rest/v1.0/projects/${pid}/punch_items`) return paged(res, url, [{ id: 1, name: "Loose cable tray" }]);
+    if (path === "/rest/v1.0/punch_items" && projectParam === pid) return paged(res, url, [{ id: 1, name: "Loose cable tray" }]);
     if (path === `/rest/v1.0/projects/${pid}/ratelimited`) return send(res, 429, { errors: "slow down" }, { "Retry-After": "0" });
 
     return send(res, 404, { errors: `mock: no route for ${path}` });

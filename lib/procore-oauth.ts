@@ -86,7 +86,7 @@ export async function fetchProcoreUser(accessToken: string): Promise<ProcoreUser
   if (!res.ok) throw new ProcoreAuthError(`Procore /me returned ${res.status}`, "upstream");
   const me = (await res.json()) as { id?: number; login?: string; name?: string };
   if (typeof me.id !== "number" || typeof me.login !== "string") throw new ProcoreAuthError("Procore /me response was unexpected", "upstream");
-  const user: ProcoreUser = { id: me.id, email: me.login.toLowerCase(), name: me.name ?? me.login };
+  const user: ProcoreUser = { id: me.id, email: me.login.toLowerCase(), name: me.name?.trim() || me.login };
   if (!emailDomainAllowed(user.email)) {
     throw new ProcoreAuthError(`Procore user ${user.email} is not in an allowed email domain`, "forbidden_domain");
   }

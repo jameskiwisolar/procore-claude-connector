@@ -14,7 +14,8 @@
     "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"",
     "check-deploy": "tsx scripts/check-deploy.ts",
     "revoke-user": "tsx scripts/revoke-user.ts",
-    "dev:mock": "node --env-file=.env.mock node_modules/next/dist/bin/next dev"
+    "dev:mock": "node --env-file=.env.mock node_modules/next/dist/bin/next dev",
+    "build-catalog": "tsx scripts/build-catalog.ts"
   },
   "engines": {
     "node": ">=20"

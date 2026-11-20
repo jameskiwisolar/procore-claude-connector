@@ -273,6 +273,7 @@ describe("full flow with tools, expiry and refresh", () => {
         "procore_list_projects",
         "procore_list_rfis",
         "procore_list_submittals",
+        "procore_search_api",
         "procore_whoami",
       ].sort(),
     );
@@ -482,12 +483,24 @@ describe("tools against fixtures", () => {
   });
 
   it("procore_api_get escape hatch is GET-only and validated", async () => {
-    const ok = await callTool(token, "procore_api_get", { path: `/rest/v1.0/projects/${F.WAITOKI_ID}/punch_items` });
+    const ok = await callTool(token, "procore_api_get", { path: "/rest/v1.0/punch_items", query: { project_id: F.WAITOKI_ID } });
     expect(ok.data.data[0].name).toBe("Loose cable tray");
     const bad = await callTool(token, "procore_api_get", { path: "/oauth/token" });
     expect(bad.isError).toBe(true);
     const abs = await callTool(token, "procore_api_get", { path: "https://evil.com/rest/v1.0/me" });
     expect(abs.isError).toBe(true);
+  });
+
+  it("procore_search_api finds endpoints and procore_api_get pages through them", async () => {
+    const s = await callTool(token, "procore_search_api", { query: "punch items" });
+    expect(s.data.results.map((r: any) => r.path)).toContain("/rest/v1.0/punch_items");
+    const all = await callTool(token, "procore_api_get", { path: "/rest/v1.0/punch_items", query: { project_id: F.WAITOKI_ID }, all_pages: true });
+    expect(all.data).toMatchObject({ count: 1, truncated: false });
+    const notList = await callTool(token, "procore_api_get", { path: `/rest/v1.0/projects/${F.WAITOKI_ID}`, all_pages: true });
+    expect(notList.isError).toBe(true);
+    expect(notList.text).toContain("doesn't return a list");
+    const ph = await callTool(token, "procore_api_get", { path: "/rest/v1.0/projects/{project_id}/rfis" });
+    expect(ph.text).toContain("placeholders");
   });
 
   it("detail: full returns raw objects", async () => {

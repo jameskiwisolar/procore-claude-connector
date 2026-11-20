@@ -56,7 +56,7 @@ export function fitOutput(result: unknown): string {
 
   if (result && typeof result === "object" && !Array.isArray(result)) {
     const obj = { ...(result as Record<string, unknown>) };
-    const key = ["items", "rows", "files", "folders", "logs"].find((k) => Array.isArray(obj[k]));
+    const key = ["items", "rows", "files", "folders", "logs", "results", "data"].find((k) => Array.isArray(obj[k]));
     if (key) {
       const arr = obj[key] as unknown[];
       let lo = 0;
