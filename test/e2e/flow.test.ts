@@ -273,6 +273,7 @@ describe("full flow with tools, expiry and refresh", () => {
         "procore_list_projects",
         "procore_list_rfis",
         "procore_list_submittals",
+        "procore_read_file",
         "procore_search_api",
         "procore_whoami",
       ].sort(),
@@ -506,6 +507,115 @@ describe("tools against fixtures", () => {
   it("detail: full returns raw objects", async () => {
     const r = await callTool(token, "procore_list_rfis", { ...P, detail: "full" });
     expect(r.data.items[0].questions).toBeDefined();
+  });
+});
+
+describe("reading file contents", () => {
+  let token: string;
+  const P = { project_id: F.WAITOKI_ID };
+  beforeAll(async () => {
+    token = (await fullLogin("james")).tokens.access_token;
+  });
+  async function read(args: object) {
+    const res = await mcp(token, "tools/call", { name: "procore_read_file", arguments: args });
+    expect(res.status).toBe(200);
+    const msg = await mcpResult(res);
+    const content = msg.result.content as any[];
+    let header: any = null;
+    try {
+      header = JSON.parse(content[0].text);
+    } catch {}
+    return { isError: !!msg.result.isError, header, content, body: content.slice(1).map((c) => c.text ?? "").join("") };
+  }
+
+  it("PDF: text by page, latest version, page ranges", async () => {
+    const r = await read({ ...P, file_id: 4101 });
+    expect(r.isError).toBe(false);
+    expect(r.header).toMatchObject({ name: "RFP - Waitoki Solar Farm.pdf", type: "pdf", pages_total: 3, version: 2, uploaded_by: "Brandon Pm" });
+    expect(r.body).toContain("--- Page 1 ---");
+    expect(r.body).toContain("Capacity: 32 MWp DC");
+    expect(r.body).toContain("Retention: 5 percent");
+    const p2 = await read({ ...P, file_id: 4101, pages: "2" });
+    expect(p2.body).toContain("Practical completion: 31 December 2027");
+    expect(p2.body).not.toContain("Capacity");
+    expect(p2.header.pages_read).toBe("2-2");
+  });
+
+  it("PDF: stops at the size limit and says which pages come next", async () => {
+    const r = await read({ ...P, file_id: 4101, max_chars: 1000 });
+    expect(r.header.pages_read).toBe("1-1");
+    expect(r.header.next_pages).toBe("2-3");
+    const next = await read({ ...P, file_id: 4101, pages: r.header.next_pages });
+    expect(next.body).toContain("Milestone 30");
+  });
+
+  it("Excel: every sheet as rows, or one sheet", async () => {
+    const r = await read({ ...P, file_id: 4102 });
+    expect(r.header).toMatchObject({ type: "xlsx", sheets: ["Pricing", "Exclusions"] });
+    expect(r.body).toContain("=== Sheet: Pricing");
+    expect(r.body).toContain("1.2\tPV modules\t1200000");
+    expect(r.body).toContain("grid connection fees");
+    const one = await read({ ...P, file_id: 4102, sheet: "exclusions" });
+    expect(one.body).not.toContain("Piling");
+    const bad = await read({ ...P, file_id: 4102, sheet: "Nope" });
+    expect(bad.isError).toBe(true);
+    expect(bad.content[0].text).toContain("Sheets: Pricing, Exclusions");
+  });
+
+  it("Word: text", async () => {
+    const r = await read({ ...P, file_id: 4103 });
+    expect(r.header.type).toBe("docx");
+    expect(r.body).toContain("Clause 14: Retention of 10 percent");
+  });
+
+  it("images are passed through as images", async () => {
+    const r = await read({ ...P, file_id: 4104 });
+    expect(r.header.type).toBe("image");
+    expect(r.content[1]).toMatchObject({ type: "image", mimeType: "image/png" });
+    expect(r.content[1].data.length).toBeGreaterThan(20);
+  });
+
+  it("long text comes back in parts with next_offset", async () => {
+    const r = await read({ ...P, file_id: 4105, max_chars: 5000 });
+    expect(r.header).toMatchObject({ type: "text", chars_returned: "0-5000", next_offset: 5000 });
+    expect(r.body.length).toBe(5000);
+    const more = await read({ ...P, file_id: 4105, max_chars: 5000, offset: 5000 });
+    expect(more.header.chars_returned).toBe("5000-10000");
+  });
+
+  it("unsupported types explain themselves", async () => {
+    const r = await read({ ...P, file_id: 4106 });
+    expect(r.isError).toBe(false);
+    expect(r.header.type).toBe("unsupported");
+    expect(r.header.note).toContain(".dwg");
+  });
+
+  it("reads an attachment by URL, following Procore redirects", async () => {
+    const r = await read({ url: `${mock.url}/storage/redirect-subcontract.docx?sig=ok`, name: "Piling Subcontract.docx" });
+    // the redirect drops the query string, so the mock refuses the signature: proves redirects are followed and errors explained
+    expect(r.content[0].text).toMatch(/wouldn't serve that file/);
+    const direct = await read({ url: `${mock.url}/storage/subcontract.docx?sig=ok` });
+    expect(direct.body).toContain("Clause 14");
+  });
+
+  it("never downloads from non-Procore hosts, even via redirect", async () => {
+    const r = await read({ url: "https://evil.example.com/file.pdf" });
+    expect(r.isError).toBe(true);
+    expect(r.content[0].text).toContain("Only files stored in Procore");
+    const via = await read({ url: `${mock.url}/storage/redirect-evil?sig=ok` });
+    expect(via.isError).toBe(true);
+    expect(via.content[0].text).toContain("evil.example.com");
+    const ftp = await read({ url: "ftp://storage.procore.com/x" });
+    expect(ftp.isError).toBe(true);
+  });
+
+  it("expired links give a clear message; input is validated", async () => {
+    const r = await read({ url: `${mock.url}/storage/expired?sig=old` });
+    expect(r.content[0].text).toContain("expire");
+    const none = await read({ ...P });
+    expect(none.content[0].text).toContain("file_id");
+    const noProject = await read({ file_id: 4101 });
+    expect(noProject.content[0].text).toContain("project_id is required");
   });
 });
 

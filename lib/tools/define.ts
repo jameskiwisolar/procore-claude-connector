@@ -4,6 +4,7 @@ import { z } from "zod";
 import { getConfig } from "../config";
 import { ProcoreApiError, ReauthRequired, assertCompanyAllowed, type Session } from "../procore";
 import { audit } from "../log";
+import { FileReadError } from "../files";
 
 export const MAX_OUTPUT_CHARS = 60_000;
 
@@ -31,6 +32,11 @@ export const detailSchema = z
 export const pageSchema = z.number().int().min(1).optional().describe("Page number (100 items per page). Defaults to 1.");
 
 export class ToolInputError extends Error {}
+
+/** Return this from a tool to send MCP content blocks as-is (e.g. an image). */
+export class RawContent {
+  constructor(readonly content: Array<{ type: "text"; text: string } | { type: "image"; data: string; mimeType: string }>) {}
+}
 
 /** Resolve the company to use: explicit input, or the single allowed company. */
 export function resolveCompanyId(input: string | number | undefined): string {
@@ -108,6 +114,7 @@ export function defineTool<S extends Shape>(
       try {
         const result = await run(args, session);
         audit("tool", { user: session.user.email, tool: name, ...ids, status: "ok", ms: Date.now() - started });
+        if (result instanceof RawContent) return { content: result.content };
         return { content: [{ type: "text" as const, text: fitOutput(result) }] };
       } catch (e) {
         let status: string | number = "error";
@@ -118,7 +125,7 @@ export function defineTool<S extends Shape>(
         } else if (e instanceof ProcoreApiError) {
           status = e.status;
           message = e.message;
-        } else if (e instanceof ToolInputError) {
+        } else if (e instanceof ToolInputError || e instanceof FileReadError) {
           status = "input";
           message = e.message;
         } else {

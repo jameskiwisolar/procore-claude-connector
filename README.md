@@ -6,6 +6,7 @@ A small, **read-only** remote MCP server on Vercel that lets Claude (web, deskto
 - Only `@kiwisolar.co.nz` Procore users can connect. This is checked at sign-in **and** at every token refresh, about once an hour.
 - Read-only. No code path can create, change or delete anything in Procore.
 - No database. Procore tokens are carried inside AES-256-GCM-encrypted tokens that only this server can read.
+- Claude can read the contents of documents and attachments. Files are downloaded only from Procore's own storage, and nothing is kept after the request.
 
 Built from the "Kiwi Solar — Procore Connector for Claude" build plan.
 
@@ -51,6 +52,8 @@ Code map: `lib/oauth.ts` (OAuth server), `lib/crypto.ts` (seal/unseal, PKCE), `l
 | `procore_list_manpower` | Manpower logs, with totals per company |
 | `procore_list_project_users` / `procore_list_company_users` | Directory |
 | `procore_list_documents` / `procore_get_file` | Browse Documents; file metadata and a signed download URL |
+| `procore_read_file` | **Reads a file's contents**: PDF (text by page), Word .docx, Excel .xlsx, text/CSV/JSON/XML/HTML, and images. Works with a Documents file ID or any attachment URL (RFIs, submittals, etc.). Limit 30 MB |
+| `procore_search_api` | Finds any of Procore's ~1,000 read endpoints (prime contracts, change events, punch list, inspections, meetings, drawings…) for `procore_api_get` |
 | `procore_api_get` | Escape hatch: any `GET /rest/v1.x/…` or `/rest/v2.x/…` path, strictly validated |
 
 `company_id` is optional on every tool while `ALLOWED_COMPANY_IDS` contains exactly one company. List tools return compact output by default; pass `detail: "full"` for raw Procore objects. Output is capped at 60,000 characters and says when it has been trimmed.
@@ -76,6 +79,7 @@ Set these in **Vercel → Project → Settings → Environment Variables**. See 
 | `ALLOWED_CIMD_HOSTS` | | `claude.ai,claude.com` | Hosts allowed to serve Client ID Metadata Documents |
 | `PROCORE_LOGIN_BASE` / `PROCORE_API_BASE` | | `https://login.procore.com` / `https://api.procore.com` | Change for sandbox or tests |
 | `PROCORE_WEB_BASE` | | `https://us02.procore.com` | Only for "open in Procore" links |
+| `PROCORE_FILE_HOSTS` | | | Extra hosts `procore_read_file` may download from. Normally leave empty |
 | `ENABLE_REDIS_HARDENING` | | `false` | See [Optional hardening](#optional-hardening) |
 | `UPSTASH_REDIS_REST_URL` / `_TOKEN` | | | Only when hardening is on. The `KV_REST_API_URL`/`_TOKEN` names also work |
 
@@ -166,7 +170,7 @@ UPSTASH_REDIS_REST_URL=… UPSTASH_REDIS_REST_TOKEN=… npm run revoke-user -- s
 
 ```bash
 npm install
-npm test             # 60 unit + end-to-end tests against the mock Procore
+npm test             # 81 unit + end-to-end tests against the mock Procore
 npm run typecheck
 npm run build
 ```
@@ -198,5 +202,6 @@ If a dedicated tool misbehaves, `procore_api_get` can reach any GET endpoint whi
 - [x] `Cache-Control: no-store` on token responses
 - [x] Domain allowlist at sign-in **and** every refresh
 - [x] `procore_api_get` GET-only with strict path validation
+- [x] `procore_read_file` downloads only from `*.procore.com` (plus S3/CloudFront when Procore redirects there), sends the Procore token only to `*.procore.com`, caps size at 30 MB, stores nothing
 - [x] No write/delete Procore endpoints in the codebase (`lib/procore.ts` only does GET)
 - [x] `npm audit`: 0 vulnerabilities at time of build

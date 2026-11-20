@@ -119,7 +119,7 @@ export function registerPeopleDocsTools(server: McpServer) {
     {
       title: "Browse project documents",
       description:
-        "Browse a project's Documents tool. Without folder_id, lists the top-level folders and files; pass a folder id to go inside it. Returns ids, names, sizes, updated dates and private flags. Use procore_get_file for a download link.",
+        "Browse a project's Documents tool. Without folder_id, lists the top-level folders and files; pass a folder id to go inside it. Returns ids, names, sizes, updated dates and private flags. To read a file's contents use procore_read_file with its id.",
       input: {
         company_id: companyIdSchema,
         project_id: projectIdSchema,
@@ -141,7 +141,7 @@ export function registerPeopleDocsTools(server: McpServer) {
     {
       title: "Get a document file",
       description:
-        "Details of one file in the Documents tool: name, versions, uploader and a signed download URL (the file's contents are not returned). Get file_id from procore_list_documents.",
+        "Details of one file in the Documents tool: name, versions, uploader and a signed download URL. To read what's inside the file, use procore_read_file. Get file_id from procore_list_documents.",
       input: { company_id: companyIdSchema, project_id: projectIdSchema, file_id: idSchema, detail: detailSchema },
     },
     async ({ company_id, project_id, file_id, detail }, session) => {

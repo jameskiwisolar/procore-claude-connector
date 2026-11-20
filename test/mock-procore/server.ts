@@ -10,6 +10,7 @@
 import { createServer, type IncomingMessage, type ServerResponse, type Server } from "node:http";
 import { randomBytes } from "node:crypto";
 import * as F from "./fixtures";
+import { makeSampleFiles } from "./files";
 
 export const MOCK_TODAY = "2026-11-20";
 const CLIENT_ID = "mock-procore-client";
@@ -39,6 +40,9 @@ export async function startMockProcore(port = 0): Promise<MockProcore> {
   const deactivated = new Set<F.MockUserKey>();
   const requests: MockProcore["requests"] = [];
   const tok = () => randomBytes(24).toString("hex");
+  const storage = await makeSampleFiles();
+  let baseUrl = "";
+  const FILE_IDS: Record<string, string> = { "4101": "rfp.pdf", "4102": "pricing.xlsx", "4103": "subcontract.docx", "4104": "photo.png", "4105": "notes.txt", "4106": "drawing.dwg" };
 
   function send(res: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}) {
     res.writeHead(status, { "Content-Type": "application/json", ...headers });
@@ -144,6 +148,25 @@ ${Object.entries(F.USERS)
       return send(res, 400, { error: "unsupported_grant_type" });
     }
 
+    // ------------------------------------------------------------ storage (signed links, like storage.procore.com)
+    if (path.startsWith("/storage/") && req.method === "GET") {
+      requests.push({ method: "GET", path, query: url.search, companyHeader: null, user: req.headers.authorization ? "bearer" : undefined });
+      const key = path.slice("/storage/".length);
+      if (key === "expired") return send(res, 403, { error: "expired" });
+      if (key === "redirect-evil") {
+        res.writeHead(302, { Location: "https://evil.example.com/steal" });
+        return res.end();
+      }
+      if (key.startsWith("redirect-")) {
+        res.writeHead(302, { Location: `${baseUrl}/storage/${key.slice("redirect-".length)}` });
+        return res.end();
+      }
+      const f = storage[key];
+      if (!f || url.searchParams.get("sig") !== "ok") return send(res, 403, { error: "bad signature" });
+      res.writeHead(200, { "Content-Type": f.type, "Content-Length": String(f.body.length) });
+      return res.end(f.body);
+    }
+
     // ------------------------------------------------------------ REST
     if (req.method !== "GET") return send(res, 405, { error: "mock is read-only" });
     const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
@@ -228,6 +251,21 @@ ${Object.entries(F.USERS)
     if (path === "/rest/v1.0/folders" && projectParam === pid) return send(res, 200, F.rootFolder);
     if (path === "/rest/v1.0/folders/3002" && projectParam === pid) return send(res, 200, F.drawingsFolder);
     if (path === "/rest/v1.0/files/4001" && projectParam === pid) return send(res, 200, F.file4001);
+    if ((m = /^\/rest\/v1\.0\/files\/(41\d\d)$/.exec(path)) && projectParam === pid) {
+      const key = FILE_IDS[m[1]];
+      if (!key) return send(res, 404, {});
+      const f = storage[key];
+      return send(res, 200, {
+        id: Number(m[1]),
+        name: f.name,
+        name_with_path: `Waitoki Solar Farm/Tender Documents/${f.name}`,
+        size: f.body.length,
+        file_versions: [
+          { id: 1, number: 1, url: `${baseUrl}/storage/expired?sig=old`, created_by: { id: 1001, name: "James Hammond" } },
+          { id: 2, number: 2, url: `${baseUrl}/storage/${key}?sig=ok`, created_by: { id: 1002, name: "Brandon Pm" }, created_at: "2026-09-09T22:36:08Z" },
+        ],
+      });
+    }
     if (path === "/rest/v1.0/punch_items" && projectParam === pid) return paged(res, url, [{ id: 1, name: "Loose cable tray" }]);
     if (path === `/rest/v1.0/projects/${pid}/ratelimited`) return send(res, 429, { errors: "slow down" }, { "Retry-After": "0" });
 
@@ -237,6 +275,7 @@ ${Object.entries(F.USERS)
   await new Promise<void>((resolve) => server.listen(port, "127.0.0.1", resolve));
   const addr = server.address();
   const actualPort = typeof addr === "object" && addr ? addr.port : port;
+  baseUrl = `http://127.0.0.1:${actualPort}`;
   return {
     url: `http://127.0.0.1:${actualPort}`,
     clientId: CLIENT_ID,

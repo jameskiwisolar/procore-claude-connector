@@ -135,7 +135,7 @@ export function registerPmTools(server: McpServer) {
     "procore_get_rfi",
     {
       title: "Get an RFI",
-      description: "Full RFI: question(s), answers (official answer flagged), attachments (name + URL) and distribution list. Get rfi_id from procore_list_rfis.",
+      description: "Full RFI: question(s), answers (official answer flagged), attachments (name + URL — read them with procore_read_file) and distribution list. Get rfi_id from procore_list_rfis.",
       input: { company_id: companyIdSchema, project_id: projectIdSchema, rfi_id: idSchema, detail: detailSchema },
     },
     async ({ company_id, project_id, rfi_id, detail }, session) => {
@@ -194,7 +194,7 @@ export function registerPmTools(server: McpServer) {
     "procore_get_submittal",
     {
       title: "Get a submittal",
-      description: "Full submittal including approver workflow, responses and attachments. Get submittal_id from procore_list_submittals.",
+      description: "Full submittal including approver workflow, responses and attachments (read them with procore_read_file). Get submittal_id from procore_list_submittals.",
       input: { company_id: companyIdSchema, project_id: projectIdSchema, submittal_id: idSchema, detail: detailSchema },
     },
     async ({ company_id, project_id, submittal_id, detail }, session) => {
