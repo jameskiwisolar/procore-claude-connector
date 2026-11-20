@@ -1,10 +1,10 @@
 # Kiwi Solar — Procore Connector for Claude
 
-A small, **read-only** remote MCP server on Vercel that lets Claude (web, desktop, mobile and Claude Code) read Kiwi Solar's Procore data.
+A small remote MCP server on Vercel that lets Claude (web, desktop, mobile and Claude Code) read Kiwi Solar's Procore data and, optionally, **create drafts** that people review and submit in Procore.
 
 - **Everyone signs in to Procore with their own account.** Procore applies that person's permissions, and every API call is attributed to them.
 - Only `@kiwisolar.co.nz` Procore users can connect. This is checked at sign-in **and** at every token refresh, about once an hour.
-- Read-only. No code path can create, change or delete anything in Procore.
+- Read-only by default. With `ENABLE_DRAFTS=true` it can also **create drafts** of RFIs, subcontracts, POs, potential change orders and direct costs. Drafts are never sent, submitted or approved; a person does that in Procore. Nothing can be edited, submitted, approved or deleted through the connector.
 - No database. Procore tokens are carried inside AES-256-GCM-encrypted tokens that only this server can read.
 - Claude can read the contents of documents and attachments. Files are downloaded only from Procore's own storage, and nothing is kept after the request.
 
@@ -55,6 +55,12 @@ Code map: `lib/oauth.ts` (OAuth server), `lib/crypto.ts` (seal/unseal, PKCE), `l
 | `procore_read_file` | **Reads a file's contents**: PDF (text by page), Word .docx, Excel .xlsx, text/CSV/JSON/XML/HTML, and images. Works with a Documents file ID or any attachment URL (RFIs, submittals, etc.). Limit 30 MB |
 | `procore_search_api` | Finds any of Procore's ~1,000 read endpoints (prime contracts, change events, punch list, inspections, meetings, drawings…) for `procore_api_get` |
 | `procore_api_get` | Escape hatch: any `GET /rest/v1.x/…` or `/rest/v2.x/…` path, strictly validated |
+| `procore_draft_rfi` ¹ | Create an RFI as a **draft** (never sent) |
+| `procore_draft_commitment` ¹ | Create a subcontract or PO with status **Draft**, with line items |
+| `procore_draft_potential_change_order` ¹ | Create a potential change order with status **draft**, with line items |
+| `procore_draft_direct_cost` ¹ | Create a direct cost (invoice, expense…) with status **draft** |
+
+¹ Only when `ENABLE_DRAFTS=true`. The draft status is set in code after the user's fields, so it can't be overridden. If Procore ever returns something that isn't a draft, the tool says so loudly. Writes go only to those create endpoints (`lib/procore-drafts.ts`), and a test fails if any other code makes a write request. Each draft is logged (`"event":"draft"`) and appears in Procore under the person's own name. Claude shows the details and asks before creating anything; the person then opens the draft in Procore to check it and submit.
 
 `company_id` is optional on every tool while `ALLOWED_COMPANY_IDS` contains exactly one company. List tools return compact output by default; pass `detail: "full"` for raw Procore objects. Output is capped at 60,000 characters and says when it has been trimmed.
 
@@ -80,6 +86,8 @@ Set these in **Vercel → Project → Settings → Environment Variables**. See 
 | `PROCORE_LOGIN_BASE` / `PROCORE_API_BASE` | | `https://login.procore.com` / `https://api.procore.com` | Change for sandbox or tests |
 | `PROCORE_WEB_BASE` | | `https://us02.procore.com` | Only for "open in Procore" links |
 | `PROCORE_FILE_HOSTS` | | | Extra hosts `procore_read_file` may download from. Normally leave empty |
+| `ENABLE_DRAFTS` | | `false` | `true` lets Claude create **drafts** (RFIs, subcontracts, POs, potential change orders, direct costs). Turn off again at any time |
+| `DRAFT_USERS` | | | Optional comma-separated emails allowed to create drafts. Empty means everyone who can connect |
 | `ENABLE_REDIS_HARDENING` | | `false` | See [Optional hardening](#optional-hardening) |
 | `UPSTASH_REDIS_REST_URL` / `_TOKEN` | | | Only when hardening is on. The `KV_REST_API_URL`/`_TOKEN` names also work |
 
@@ -170,7 +178,7 @@ UPSTASH_REDIS_REST_URL=… UPSTASH_REDIS_REST_TOKEN=… npm run revoke-user -- s
 
 ```bash
 npm install
-npm test             # 81 unit + end-to-end tests against the mock Procore
+npm test             # 95 unit + end-to-end tests against the mock Procore
 npm run typecheck
 npm run build
 ```
@@ -203,5 +211,5 @@ If a dedicated tool misbehaves, `procore_api_get` can reach any GET endpoint whi
 - [x] Domain allowlist at sign-in **and** every refresh
 - [x] `procore_api_get` GET-only with strict path validation
 - [x] `procore_read_file` downloads only from `*.procore.com` (plus S3/CloudFront when Procore redirects there), sends the Procore token only to `*.procore.com`, caps size at 30 MB, stores nothing
-- [x] No write/delete Procore endpoints in the codebase (`lib/procore.ts` only does GET)
+- [x] The only Procore writes are draft creation on 8 fixed endpoints (`lib/procore-drafts.ts`), behind `ENABLE_DRAFTS`. Draft status is forced; there are no update, submit, approve or delete calls; a test fails if any other file makes a write request
 - [x] `npm audit`: 0 vulnerabilities at time of build

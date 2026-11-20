@@ -5,6 +5,7 @@ import { getConfig } from "../config";
 import { ProcoreApiError, ReauthRequired, assertCompanyAllowed, type Session } from "../procore";
 import { audit } from "../log";
 import { FileReadError } from "../files";
+import { DraftsDisabled } from "../procore-drafts";
 
 export const MAX_OUTPUT_CHARS = 60_000;
 
@@ -92,7 +93,7 @@ type Shape = z.ZodRawShape;
 export function defineTool<S extends Shape>(
   server: McpServer,
   name: string,
-  config: { title: string; description: string; input: S },
+  config: { title: string; description: string; input: S; annotations?: Partial<typeof READ_ONLY> | Record<string, boolean> },
   run: (args: z.infer<z.ZodObject<S>>, session: Session) => Promise<unknown>,
 ): void {
   server.registerTool(
@@ -101,7 +102,7 @@ export function defineTool<S extends Shape>(
       title: config.title,
       description: config.description,
       inputSchema: z.object(config.input),
-      annotations: { title: config.title, ...READ_ONLY },
+      annotations: { title: config.title, ...READ_ONLY, ...config.annotations },
     },
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     (async (args: any, ctx: unknown) => {
@@ -125,7 +126,7 @@ export function defineTool<S extends Shape>(
         } else if (e instanceof ProcoreApiError) {
           status = e.status;
           message = e.message;
-        } else if (e instanceof ToolInputError || e instanceof FileReadError) {
+        } else if (e instanceof ToolInputError || e instanceof FileReadError || e instanceof DraftsDisabled) {
           status = "input";
           message = e.message;
         } else {

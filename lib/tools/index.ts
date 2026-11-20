@@ -7,8 +7,10 @@ import { registerPeopleDocsTools } from "./people-docs";
 import { registerRawTool } from "./raw";
 import { registerCatalogTool } from "./catalog";
 import { registerReadFileTool } from "./read-file";
+import { registerDraftTools } from "./drafts";
+import { draftsEnabled } from "../procore-drafts";
 
-export const SERVER_INSTRUCTIONS = `Kiwi Solar's read-only Procore connector. Every call runs as the signed-in person, with their own Procore permissions — if something returns "doesn't have permission", that person's Procore role doesn't include it.
+const BASE_INSTRUCTIONS = `Kiwi Solar's Procore connector. Every call runs as the signed-in person, with their own Procore permissions — if something returns "doesn't have permission", that person's Procore role doesn't include it.
 
 How Procore data is organised: company → project → items (RFIs, submittals, budget, commitments, change orders, daily logs, directory, documents).
 - Start with procore_find_project whenever the user names a project (e.g. "Waitoki" or project number "805"); it returns the project_id you need for everything else.
@@ -16,8 +18,15 @@ How Procore data is organised: company → project → items (RFIs, submittals, 
 - All money is NZD. Dates are ISO (YYYY-MM-DD). Daily log and manpower dates are inclusive ranges.
 - List tools return compact summaries; pass detail:"full" only when you need raw fields.
 - Everything else Procore can read is reachable too: procore_search_api finds the endpoint (prime contracts and owner invoices, change events, punch list, observations, inspections, incidents, schedule, meetings, drawings, specs, photos, timesheets, correspondence, bidding…), then procore_api_get calls it.
-- To read what is inside a document or attachment (PDF, Word, Excel, text, images), use procore_read_file with a file_id from procore_list_documents or an attachment url from any other tool.
-- Nothing here can create, change or delete Procore data.`;
+- To read what is inside a document or attachment (PDF, Word, Excel, text, images), use procore_read_file with a file_id from procore_list_documents or an attachment url from any other tool.`;
+
+const READ_ONLY_LINE = "\n- Nothing here can create, change or delete Procore data.";
+const DRAFTS_LINES = `
+- You can CREATE DRAFTS ONLY: RFIs (procore_draft_rfi), subcontracts and purchase orders (procore_draft_commitment), potential change orders (procore_draft_potential_change_order) and direct costs (procore_draft_direct_cost). Drafts are never sent, submitted or approved — the user reviews and submits them in Procore. Before creating one, show the user the details and get a clear yes. Use only facts the user gave you; never invent amounts, dates or people. Nothing can be edited, submitted, approved or deleted through this connector.`;
+
+export function serverInstructions(): string {
+  return BASE_INSTRUCTIONS + (draftsEnabled() ? DRAFTS_LINES : READ_ONLY_LINE);
+}
 
 export function registerTools(server: McpServer): void {
   registerCoreTools(server);
@@ -28,4 +37,5 @@ export function registerTools(server: McpServer): void {
   registerRawTool(server);
   registerCatalogTool(server);
   registerReadFileTool(server);
+  if (draftsEnabled()) registerDraftTools(server);
 }

@@ -5,21 +5,33 @@ import { createMcpHandler } from "mcp-handler";
 import { getConfig, ENDPOINTS } from "./config";
 import { unseal } from "./crypto";
 import { isRevoked } from "./store";
-import { registerTools, SERVER_INSTRUCTIONS } from "./tools";
+import { registerTools, serverInstructions } from "./tools";
 import type { Session } from "./procore";
 import { CORS_HEADERS } from "./http";
 
-const mcpHandler = createMcpHandler(
-  (server) => {
-    registerTools(server);
-  },
-  {
-    serverInfo: { name: "kiwisolar-procore", version: "1.0.0" },
-    instructions: SERVER_INSTRUCTIONS,
-    maxSubscriptions: 0,
-    capabilities: { tools: {} },
-  },
-);
+let cached: { key: string; handler: (req: Request) => Promise<Response> } | null = null;
+
+/** Build (and cache) the MCP handler; rebuilt if the drafts setting changes. */
+function mcpHandler(req: Request): Promise<Response> {
+  const key = String(getConfig().enableDrafts);
+  if (!cached || cached.key !== key) {
+    cached = {
+      key,
+      handler: createMcpHandler(
+        (server) => {
+          registerTools(server);
+        },
+        {
+          serverInfo: { name: "kiwisolar-procore", version: "1.1.0" },
+          instructions: serverInstructions(),
+          maxSubscriptions: 0,
+          capabilities: { tools: {} },
+        },
+      ),
+    };
+  }
+  return cached.handler(req);
+}
 
 function unauthorized(description: string): Response {
   const base = getConfig().publicBaseUrl;

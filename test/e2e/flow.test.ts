@@ -619,6 +619,170 @@ describe("reading file contents", () => {
   });
 });
 
+describe("draft creation (ENABLE_DRAFTS)", () => {
+  let token: string;
+  let pmToken: string;
+  const P = { project_id: F.WAITOKI_ID };
+  beforeAll(async () => {
+    process.env.ENABLE_DRAFTS = "true";
+    resetConfigForTests();
+    token = (await fullLogin("james")).tokens.access_token;
+    pmToken = (await fullLogin("brandon")).tokens.access_token;
+  });
+  afterAll(() => {
+    delete process.env.ENABLE_DRAFTS;
+    delete process.env.DRAFT_USERS;
+    resetConfigForTests();
+  });
+  const lastPost = () => mock.posts.at(-1)!;
+
+  it("draft tools appear only when enabled, and are marked as making changes", async () => {
+    const list = await mcpResult(await mcp(token, "tools/list"));
+    const drafts = list.result.tools.filter((t: any) => t.name.startsWith("procore_draft_"));
+    expect(drafts.map((t: any) => t.name).sort()).toEqual([
+      "procore_draft_commitment",
+      "procore_draft_direct_cost",
+      "procore_draft_potential_change_order",
+      "procore_draft_rfi",
+    ]);
+    for (const t of drafts) expect(t.annotations).toMatchObject({ readOnlyHint: false, destructiveHint: false });
+    const init = await mcpResult(
+      await mcp(token, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }),
+    );
+    expect(init.result.instructions).toContain("CREATE DRAFTS ONLY");
+
+    process.env.ENABLE_DRAFTS = "false";
+    resetConfigForTests();
+    const off = await mcpResult(await mcp(token, "tools/list"));
+    expect(off.result.tools.some((t: any) => t.name.startsWith("procore_draft_"))).toBe(false);
+    process.env.ENABLE_DRAFTS = "true";
+    resetConfigForTests();
+  });
+
+  it("RFI: always a draft, manager defaults to me, status can't be overridden", async () => {
+    const r = await callTool(token, "procore_draft_rfi", {
+      ...P,
+      subject: "Inverter pad levels",
+      question: "Please confirm finished floor level for inverter pads in block C.",
+      assignee_ids: [1002],
+      cost_impact: { status: "tbd" },
+      status: "open", // not in the schema: must be ignored
+      draft: false, // not in the schema: must be ignored
+    });
+    expect(r.isError).toBe(false);
+    expect(r.data).toMatchObject({ created: "draft RFI", number: "RFI-014", status: "draft" });
+    expect(r.data.next_step).toContain("DRAFT");
+    expect(r.data.link).toContain("/rfi/show/");
+    expect(r.data.warning).toBeUndefined();
+    const sent = lastPost();
+    expect(sent.path).toBe(`/rest/v1.0/projects/${F.WAITOKI_ID}/rfis`);
+    expect(sent.body.rfi).toMatchObject({ draft: true, rfi_manager_id: 1001, assignee_ids: [1002], question: { body: expect.stringContaining("inverter pads") } });
+    expect(sent.body.rfi.status).toBeUndefined();
+  });
+
+  it("warns loudly if Procore ever returns a non-draft", async () => {
+    const r = await callTool(token, "procore_draft_rfi", { ...P, subject: "MOCK_IGNORES_DRAFT", question: "x".repeat(10) });
+    expect(r.data.warning).toContain("did not report this RFI as a draft");
+  });
+
+  it("passes Procore's validation reason back and says nothing was created", async () => {
+    const r = await callTool(token, "procore_draft_rfi", { ...P, subject: "MOCK_422", question: "x".repeat(10) });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("subject is too vague");
+    expect(r.text).toContain("Nothing was created");
+  });
+
+  it("subcontract: status Draft, not executed, line items added, failures reported", async () => {
+    const before = mock.posts.length;
+    const r = await callTool(token, "procore_draft_commitment", {
+      ...P,
+      type: "subcontract",
+      title: "Trenching subcontract",
+      vendor_id: 5,
+      retainage_percent: 10,
+      line_items: [
+        { description: "Trenching 2.4 km", amount: 120000 },
+        { description: "MOCK_FAIL", amount: 1 },
+      ],
+    });
+    expect(r.data).toMatchObject({ created: "draft subcontract", status: "Draft", vendor: "Northland Piling Ltd" });
+    expect(r.data.line_items[0]).toMatchObject({ ok: true });
+    expect(r.data.line_items[1]).toMatchObject({ ok: false });
+    expect(r.data.line_items_note).toContain("1 line item");
+    const posted = mock.posts.slice(before);
+    expect(posted[0].body.work_order_contract).toMatchObject({ status: "Draft", executed: false, retainage_percent: "10", title: "Trenching subcontract" });
+    expect(posted[1].path).toMatch(/^\/rest\/v1\.0\/work_order_contracts\/\d+\/line_items$/);
+    expect(posted[1].body.line_item).toMatchObject({ description: "Trenching 2.4 km", amount: "120000" });
+  });
+
+  it("purchase order respects the user's own Procore permissions", async () => {
+    const r = await callTool(pmToken, "procore_draft_commitment", { ...P, type: "purchase_order", title: "Cable drums" });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("isn't allowed to create this");
+    const ok = await callTool(token, "procore_draft_commitment", { ...P, type: "purchase_order", title: "Cable drums", payment_terms: "20th of month" });
+    expect(ok.data).toMatchObject({ created: "draft purchase order", status: "Draft" });
+    expect(lastPost().body.purchase_order_contract).toMatchObject({ status: "Draft", payment_terms: "20th of month" });
+  });
+
+  it("potential change order: status draft against a contract", async () => {
+    const r = await callTool(token, "procore_draft_potential_change_order", {
+      ...P,
+      contract_id: 801,
+      title: "Extra rock breaking",
+      line_items: [{ description: "Rock breaker hire", quantity: 3, unit_cost: 2500, uom: "day" }],
+    });
+    expect(r.data).toMatchObject({ created: "draft potential change order", status: "draft" });
+    const pco = mock.posts.filter((x) => x.path === "/rest/v1.0/potential_change_orders").at(-1)!;
+    expect(pco.body).toMatchObject({ project_id: F.WAITOKI_ID, contract_id: 801, change_order: { status: "draft", title: "Extra rock breaking" } });
+    expect(lastPost().body.line_item).toMatchObject({ quantity: "3", unit_cost: "2500", uom: "day" });
+  });
+
+  it("direct cost: status draft, invoice number required for invoices", async () => {
+    const missing = await callTool(token, "procore_draft_direct_cost", {
+      ...P,
+      direct_cost_type: "invoice",
+      vendor_id: 6,
+      line_items: [{ wbs_code_id: 10, amount: 100 }],
+    });
+    expect(missing.text).toContain("invoice_number is required");
+    const r = await callTool(token, "procore_draft_direct_cost", {
+      ...P,
+      direct_cost_type: "invoice",
+      vendor_id: 6,
+      invoice_number: "INV-2231",
+      line_items: [
+        { wbs_code_id: 10, amount: 1500.5, description: "Fencing hire" },
+        { wbs_code_id: 11, amount: 499.5 },
+      ],
+    });
+    expect(r.data).toMatchObject({ created: "draft direct cost", status: "draft", total: 2000, invoice_number: "INV-2231" });
+    expect(lastPost().body.direct_cost).toMatchObject({ status: "draft", direct_cost_type: "invoice", vendor_id: 6 });
+  });
+
+  it("DRAFT_USERS limits who can create drafts", async () => {
+    process.env.DRAFT_USERS = "james@kiwisolar.co.nz";
+    resetConfigForTests();
+    const no = await callTool(pmToken, "procore_draft_rfi", { ...P, subject: "Test subject", question: "x".repeat(10) });
+    expect(no.isError).toBe(true);
+    expect(no.text).toContain("isn't set up to create drafts");
+    const yes = await callTool(token, "procore_draft_rfi", { ...P, subject: "Test subject", question: "x".repeat(10) });
+    expect(yes.isError).toBe(false);
+    delete process.env.DRAFT_USERS;
+    resetConfigForTests();
+  });
+
+  it("every write the connector made went to an allowed draft endpoint", async () => {
+    const allowed = [
+      /^\/rest\/v1\.0\/projects\/\d+\/rfis$/,
+      /^\/rest\/v1\.0\/(work_order|purchase_order)_contracts(\/\d+\/line_items)?$/,
+      /^\/rest\/v1\.0\/potential_change_orders(\/\d+\/line_items)?$/,
+      /^\/rest\/v1\.1\/projects\/\d+\/direct_costs$/,
+    ];
+    expect(mock.posts.length).toBeGreaterThan(5);
+    for (const p of mock.posts) expect(allowed.some((re) => re.test(p.path)), p.path).toBe(true);
+  });
+});
+
 describe("Procore error mapping", () => {
   const session = (): Session => ({ user: { id: 1, email: "a@kiwisolar.co.nz", name: "a" }, procoreToken: "bad", reauthRequired: false });
   it("401 flags re-auth", async () => {

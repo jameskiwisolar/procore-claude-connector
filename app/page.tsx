@@ -9,16 +9,19 @@ function connectorUrl(): string {
 
 export default function Home() {
   const url = connectorUrl();
+  const drafts = process.env.ENABLE_DRAFTS?.trim().toLowerCase() === "true";
   return (
     <main>
       <header>
         <div className="logo" aria-hidden>KS</div>
         <h1>Procore Connector for Claude</h1>
       </header>
-      <p>Kiwi Solar&apos;s connector that lets Claude read our Procore data: projects, RFIs, submittals, budgets, commitments, change orders, daily logs, directory and documents.</p>
+      <p>Kiwi Solar&apos;s connector that lets Claude read our Procore data (projects, RFIs, submittals, budgets, commitments, change orders, daily logs, directory and documents){drafts ? " and prepare draft RFIs, subcontracts, POs, change orders and direct costs for you to finish in Procore" : ""}.</p>
 
       <div className="pills">
-        <span className="pill">Read-only: it can&apos;t change anything in Procore</span>
+        <span className="pill">
+          {drafts ? "Reads Procore, and can only create drafts that you review and submit in Procore" : "Read-only: it can't change anything in Procore"}
+        </span>
         <span className="pill">You sign in with your own Procore login</span>
         <span className="pill">You only see what your Procore permissions allow</span>
         <span className="pill">@kiwisolar.co.nz accounts only</span>

@@ -31,6 +31,8 @@ export interface MockProcore {
   /** Make a user's next refresh fail as if deactivated in Procore. */
   deactivate(user: F.MockUserKey): void;
   requests: { method: string; path: string; query: string; companyHeader: string | null; user?: string }[];
+  /** Bodies of every POST to a REST endpoint (drafts). */
+  posts: { path: string; user?: string; body: any }[];
 }
 
 export async function startMockProcore(port = 0): Promise<MockProcore> {
@@ -39,6 +41,8 @@ export async function startMockProcore(port = 0): Promise<MockProcore> {
   const refresh = new Map<string, F.MockUserKey>();
   const deactivated = new Set<F.MockUserKey>();
   const requests: MockProcore["requests"] = [];
+  const posts: MockProcore["posts"] = [];
+  let nextId = 50_000;
   const tok = () => randomBytes(24).toString("hex");
   const storage = await makeSampleFiles();
   let baseUrl = "";
@@ -167,8 +171,61 @@ ${Object.entries(F.USERS)
       return res.end(f.body);
     }
 
-    // ------------------------------------------------------------ REST
-    if (req.method !== "GET") return send(res, 405, { error: "mock is read-only" });
+    // ------------------------------------------------------------ REST writes (draft creation only)
+    if (req.method === "POST" && path.startsWith("/rest/")) {
+      const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
+      const who = auth ? access.get(auth[1]) : undefined;
+      if (!who) return send(res, 401, { errors: "unauthorized" });
+      if (req.headers["procore-company-id"] !== String(F.COMPANY_ID)) return send(res, 400, { errors: "Procore-Company-Id header missing" });
+      const chunks: Buffer[] = [];
+      for await (const c of req) chunks.push(c as Buffer);
+      let body: any;
+      try {
+        body = JSON.parse(Buffer.concat(chunks).toString() || "{}");
+      } catch {
+        return send(res, 400, { errors: "bad json" });
+      }
+      posts.push({ path, user: who, body });
+      const pm = F.USERS[who].role !== "admin";
+      const id = nextId++;
+      const pidStr = String(F.WAITOKI_ID);
+      if (path === `/rest/v1.0/projects/${pidStr}/rfis`) {
+        const r = body.rfi ?? {};
+        const errs: Record<string, string[]> = {};
+        if (!r.subject) errs.subject = ["can't be blank"];
+        if (r.subject === "MOCK_422") errs.subject = ["is too vague"];
+        if (!r.question?.body) errs.question = ["can't be blank"];
+        if (!r.rfi_manager_id) errs.rfi_manager = ["must exist"];
+        if (Object.keys(errs).length) return send(res, 422, { errors: errs });
+        const draft = r.subject === "MOCK_IGNORES_DRAFT" ? false : r.draft === true;
+        return send(res, 201, { id, number: "14", full_number: "RFI-014", subject: r.subject, draft, status: draft ? "draft" : "open", rfi_manager: { id: r.rfi_manager_id, name: "James Hammond" }, assignees: [] });
+      }
+      if (path === "/rest/v1.0/work_order_contracts" || path === "/rest/v1.0/purchase_order_contracts") {
+        if (pm) return send(res, 403, { errors: "forbidden" });
+        const c = body.work_order_contract ?? body.purchase_order_contract;
+        if (!c?.title) return send(res, 422, { errors: { title: ["can't be blank"] } });
+        return send(res, 201, { id, number: c.number ?? "SC-099", title: c.title, status: c.status, vendor: c.vendor_id ? { id: c.vendor_id, name: "Northland Piling Ltd" } : null });
+      }
+      if (/^\/rest\/v1\.0\/(work_order|purchase_order)_contracts\/\d+\/line_items$/.test(path) || /^\/rest\/v1\.0\/potential_change_orders\/\d+\/line_items$/.test(path)) {
+        const li = body.line_item ?? {};
+        if (li.description === "MOCK_FAIL") return send(res, 422, { errors: { cost_code: ["is invalid"] } });
+        return send(res, 201, { id, description: li.description, amount: li.amount });
+      }
+      if (path === "/rest/v1.0/potential_change_orders") {
+        if (pm) return send(res, 403, { errors: "forbidden" });
+        return send(res, 201, { id, number: "001", title: body.change_order?.title, status: body.change_order?.status });
+      }
+      if (path === `/rest/v1.1/projects/${pidStr}/direct_costs`) {
+        if (pm) return send(res, 403, { errors: "forbidden" });
+        const d = body.direct_cost ?? {};
+        const total = (d.line_items ?? []).reduce((a: number, li: any) => a + (li.manual_amount ?? 0), 0);
+        return send(res, 201, { id, invoice_number: d.invoice_number, status: d.status, vendor: { id: d.vendor_id, name: "Sunpower Supplies NZ" }, grand_total: String(total) });
+      }
+      return send(res, 404, { errors: `mock: no POST route for ${path}` });
+    }
+
+    // ------------------------------------------------------------ REST reads
+    if (req.method !== "GET") return send(res, 405, { error: "mock: method not supported" });
     const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
     const userKey = auth ? access.get(auth[1]) : undefined;
     const companyHeader = (req.headers["procore-company-id"] as string | undefined) ?? null;
@@ -281,6 +338,7 @@ ${Object.entries(F.USERS)
     clientId: CLIENT_ID,
     clientSecret: CLIENT_SECRET,
     requests,
+    posts,
     close: () => new Promise<void>((r) => server.close(() => r())),
     expireAccessTokens: () => access.clear(),
     deactivate: (u) => deactivated.add(u),
