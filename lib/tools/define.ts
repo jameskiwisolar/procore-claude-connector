@@ -6,6 +6,7 @@ import { ProcoreApiError, ReauthRequired, assertCompanyAllowed, type Session } f
 import { audit } from "../log";
 import { FileReadError } from "../files";
 import { DraftsDisabled } from "../procore-drafts";
+import { WriteRefused } from "../procore-write";
 
 export const MAX_OUTPUT_CHARS = 60_000;
 
@@ -126,7 +127,7 @@ export function defineTool<S extends Shape>(
         } else if (e instanceof ProcoreApiError) {
           status = e.status;
           message = e.message;
-        } else if (e instanceof ToolInputError || e instanceof FileReadError || e instanceof DraftsDisabled) {
+        } else if (e instanceof ToolInputError || e instanceof FileReadError || e instanceof DraftsDisabled || e instanceof WriteRefused) {
           status = "input";
           message = e.message;
         } else {

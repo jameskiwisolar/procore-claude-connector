@@ -6,31 +6,30 @@ import { getConfig, ENDPOINTS } from "./config";
 import { unseal } from "./crypto";
 import { isRevoked } from "./store";
 import { registerTools, serverInstructions } from "./tools";
+import { accessLevel, type AccessLevel } from "./procore-drafts";
 import type { Session } from "./procore";
 import { CORS_HEADERS } from "./http";
 
-let cached: { key: string; handler: (req: Request) => Promise<Response> } | null = null;
+const handlers = new Map<AccessLevel, (req: Request) => Promise<Response>>();
 
-/** Build (and cache) the MCP handler; rebuilt if the drafts setting changes. */
-function mcpHandler(req: Request): Promise<Response> {
-  const key = String(getConfig().enableDrafts);
-  if (!cached || cached.key !== key) {
-    cached = {
-      key,
-      handler: createMcpHandler(
-        (server) => {
-          registerTools(server);
-        },
-        {
-          serverInfo: { name: "kiwisolar-procore", version: "1.1.0" },
-          instructions: serverInstructions(),
-          maxSubscriptions: 0,
-          capabilities: { tools: {} },
-        },
-      ),
-    };
+/** One MCP handler per access level, so each person only sees the tools they may use. */
+function mcpHandlerFor(level: AccessLevel): (req: Request) => Promise<Response> {
+  let h = handlers.get(level);
+  if (!h) {
+    h = createMcpHandler(
+      (server) => {
+        registerTools(server, level);
+      },
+      {
+        serverInfo: { name: "kiwisolar-procore", version: "1.2.0" },
+        instructions: serverInstructions(level),
+        maxSubscriptions: 0,
+        capabilities: { tools: {} },
+      },
+    );
+    handlers.set(level, h);
   }
-  return cached.handler(req);
+  return h;
 }
 
 function unauthorized(description: string): Response {
@@ -69,7 +68,7 @@ export async function handleMcp(req: Request): Promise<Response> {
     extra: { session },
   };
 
-  const res = await mcpHandler(req);
+  const res = await mcpHandlerFor(accessLevel(access.user.email))(req);
   if (req.method !== "POST") return res;
 
   // Buffer the (short, stateless) response so that if Procore said 401 during a

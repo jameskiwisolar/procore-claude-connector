@@ -52,9 +52,24 @@ describe("draft write guard", () => {
     const offenders = files.filter((f) => {
       const src = readFileSync(f, "utf8");
       if (!/method:\s*"(POST|PUT|PATCH|DELETE)"/.test(src)) return false;
-      // Allowed: Procore OAuth token exchange, the optional Redis store, and the draft module.
-      return !["lib/procore-oauth.ts", "lib/store.ts", "lib/procore-drafts.ts"].some((ok) => f.endsWith(ok));
+      // Allowed: Procore OAuth token exchange, the optional Redis store, the draft module and the full-access write module.
+      return !["lib/procore-oauth.ts", "lib/store.ts", "lib/procore-drafts.ts", "lib/procore-write.ts"].some((ok) => f.endsWith(ok));
     });
     expect(offenders).toEqual([]);
+  });
+});
+
+describe("full-access write guard", () => {
+  it("never contains a DELETE and refuses delete-like paths", async () => {
+    const src = readFileSync("lib/procore-write.ts", "utf8");
+    expect(src).not.toMatch(/method:\s*"DELETE"/);
+    const { WRITE_ENDPOINTS, DELETE_LIKE, matchWriteEndpoint } = await import("@/lib/procore-write");
+    expect(WRITE_ENDPOINTS.length).toBeGreaterThan(500);
+    for (const e of WRITE_ENDPOINTS) {
+      expect(["POST", "PATCH", "PUT"]).toContain(e.m);
+      expect(DELETE_LIKE.test(e.p), e.p).toBe(false);
+    }
+    expect(matchWriteEndpoint("PATCH", "/rest/v1.0/projects/1/rfis/2")?.s).toBe("Update RFI");
+    expect(matchWriteEndpoint("PATCH", "/rest/v1.0/projects/1/rfis/2/recycle")).toBeUndefined();
   });
 });

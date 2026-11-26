@@ -631,7 +631,6 @@ describe("draft creation (ENABLE_DRAFTS)", () => {
   });
   afterAll(() => {
     delete process.env.ENABLE_DRAFTS;
-    delete process.env.DRAFT_USERS;
     resetConfigForTests();
   });
   const lastPost = () => mock.posts.at(-1)!;
@@ -759,18 +758,6 @@ describe("draft creation (ENABLE_DRAFTS)", () => {
     expect(lastPost().body.direct_cost).toMatchObject({ status: "draft", direct_cost_type: "invoice", vendor_id: 6 });
   });
 
-  it("DRAFT_USERS limits who can create drafts", async () => {
-    process.env.DRAFT_USERS = "james@kiwisolar.co.nz";
-    resetConfigForTests();
-    const no = await callTool(pmToken, "procore_draft_rfi", { ...P, subject: "Test subject", question: "x".repeat(10) });
-    expect(no.isError).toBe(true);
-    expect(no.text).toContain("isn't set up to create drafts");
-    const yes = await callTool(token, "procore_draft_rfi", { ...P, subject: "Test subject", question: "x".repeat(10) });
-    expect(yes.isError).toBe(false);
-    delete process.env.DRAFT_USERS;
-    resetConfigForTests();
-  });
-
   it("every write the connector made went to an allowed draft endpoint", async () => {
     const allowed = [
       /^\/rest\/v1\.0\/projects\/\d+\/rfis$/,
@@ -779,7 +766,105 @@ describe("draft creation (ENABLE_DRAFTS)", () => {
       /^\/rest\/v1\.1\/projects\/\d+\/direct_costs$/,
     ];
     expect(mock.posts.length).toBeGreaterThan(5);
-    for (const p of mock.posts) expect(allowed.some((re) => re.test(p.path)), p.path).toBe(true);
+    for (const p of mock.posts.filter((x) => x.user === "brandon" || !process.env.FULL_ACCESS_USERS)) expect(allowed.some((re) => re.test(p.path)), p.path).toBe(true);
+  });
+});
+
+describe("full access (FULL_ACCESS_USERS)", () => {
+  let jamesToken: string;
+  let pmToken: string;
+  const P = { project_id: F.WAITOKI_ID };
+  beforeAll(async () => {
+    process.env.ENABLE_DRAFTS = "true";
+    process.env.FULL_ACCESS_USERS = "james@kiwisolar.co.nz";
+    resetConfigForTests();
+    jamesToken = (await fullLogin("james")).tokens.access_token;
+    pmToken = (await fullLogin("brandon")).tokens.access_token;
+  });
+  afterAll(() => {
+    delete process.env.ENABLE_DRAFTS;
+    delete process.env.FULL_ACCESS_USERS;
+    resetConfigForTests();
+  });
+  const names = async (tok: string) => (await mcpResult(await mcp(tok, "tools/list"))).result.tools.map((t: any) => t.name) as string[];
+
+  it("only the full-access user sees the write tools; everyone else gets read + drafts", async () => {
+    const j = await names(jamesToken);
+    expect(j).toContain("procore_api_write");
+    expect(j).toContain("procore_search_write_api");
+    expect(j).toContain("procore_draft_rfi");
+    const b = await names(pmToken);
+    expect(b).not.toContain("procore_api_write");
+    expect(b).not.toContain("procore_search_write_api");
+    expect(b).toContain("procore_draft_rfi");
+    const tools = (await mcpResult(await mcp(jamesToken, "tools/list"))).result.tools;
+    expect(tools.find((t: any) => t.name === "procore_api_write").annotations).toMatchObject({ readOnlyHint: false, destructiveHint: true });
+    const init = await mcpResult(await mcp(jamesToken, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }));
+    expect(init.result.instructions).toContain("FULL ACCESS");
+    const initB = await mcpResult(await mcp(pmToken, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "1" } }));
+    expect(initB.result.instructions).not.toContain("FULL ACCESS");
+  });
+
+  it("a standard user can't call the write tool even by name", async () => {
+    const res = await mcpResult(
+      await mcp(pmToken, "tools/call", { name: "procore_api_write", arguments: { method: "PATCH", path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501`, body: { rfi: { subject: "x" } } } }),
+    );
+    expect(res.error ?? res.result?.isError).toBeTruthy();
+    expect(mock.posts.some((p) => p.user === "brandon" && p.method === "PATCH")).toBe(false);
+  });
+
+  it("search finds create/update endpoints with their body fields, and no deletes", async () => {
+    const r = await callTool(jamesToken, "procore_search_write_api", { query: "reply to RFI" });
+    const reply = r.data.results.find((x: any) => x.path.endsWith("/rfis/{rfi_id}/replies"));
+    expect(reply).toMatchObject({ method: "POST" });
+    expect(reply.body).toContain("*reply{body, official");
+    const del = await callTool(jamesToken, "procore_search_write_api", { query: "delete recycle destroy rfi" });
+    // Only "restore/retrieve recycled" (which bring items back) may mention those words.
+    expect(del.data.results.every((x: any) => /\/(restore|retrieve)$/.test(x.path) || !/recycle|destroy|delete/i.test(x.path + x.summary))).toBe(true);
+  });
+
+  it("full-access user can reply to and update an RFI", async () => {
+    const reply = await callTool(jamesToken, "procore_api_write", {
+      method: "POST",
+      path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501/replies`,
+      body: { reply: { body: "Minimum embedment 2.2 m per engineer's memo.", official: true } },
+    });
+    expect(reply.isError).toBe(false);
+    expect(reply.data).toMatchObject({ done: true, http_status: 201, endpoint: "Create RFI Reply", result: { official: true } });
+    const upd = await callTool(jamesToken, "procore_api_write", {
+      method: "PATCH",
+      path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501`,
+      body: { rfi: { due_date: "2026-12-05" } },
+    });
+    expect(upd.data.result).toMatchObject({ id: 501, due_date: "2026-12-05" });
+    const sent = mock.posts.at(-1)!;
+    expect(sent).toMatchObject({ method: "PATCH", user: "james", body: { rfi: { due_date: "2026-12-05" } } });
+  });
+
+  it("deleting is impossible: no DELETE method, delete-like and undocumented paths refused", async () => {
+    const del = await mcpResult(
+      await mcp(jamesToken, "tools/call", { name: "procore_api_write", arguments: { method: "DELETE", path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501` } }),
+    );
+    expect(del.error ?? del.result?.isError).toBeTruthy();
+    const recycle = await callTool(jamesToken, "procore_api_write", { method: "PATCH", path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501/recycle`, body: {} });
+    expect(recycle.isError).toBe(true);
+    expect(recycle.text).toContain("never performs");
+    const undocumented = await callTool(jamesToken, "procore_api_write", { method: "POST", path: `/rest/v1.0/projects/${F.WAITOKI_ID}/secret_admin_thing`, body: {} });
+    expect(undocumented.isError).toBe(true);
+    expect(undocumented.text).toContain("isn't a documented Procore create/update endpoint");
+    expect(mock.posts.some((p) => p.method === "DELETE")).toBe(false);
+    expect(mock.posts.some((p) => /recycle|secret_admin/.test(p.path))).toBe(false);
+  });
+
+  it("passes Procore's rejection back and says nothing changed", async () => {
+    const r = await callTool(jamesToken, "procore_api_write", {
+      method: "POST",
+      path: `/rest/v1.0/projects/${F.WAITOKI_ID}/rfis/501/replies`,
+      body: { reply: { official: false } },
+    });
+    expect(r.isError).toBe(true);
+    expect(r.text).toContain("body can't be blank");
+    expect(r.text).toContain("Nothing was changed");
   });
 });
 

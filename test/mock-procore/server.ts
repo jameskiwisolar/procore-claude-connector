@@ -32,7 +32,7 @@ export interface MockProcore {
   deactivate(user: F.MockUserKey): void;
   requests: { method: string; path: string; query: string; companyHeader: string | null; user?: string }[];
   /** Bodies of every POST to a REST endpoint (drafts). */
-  posts: { path: string; user?: string; body: any }[];
+  posts: { path: string; user?: string; body: any; method?: string }[];
 }
 
 export async function startMockProcore(port = 0): Promise<MockProcore> {
@@ -172,7 +172,7 @@ ${Object.entries(F.USERS)
     }
 
     // ------------------------------------------------------------ REST writes (draft creation only)
-    if (req.method === "POST" && path.startsWith("/rest/")) {
+    if ((req.method === "POST" || req.method === "PATCH" || req.method === "PUT" || req.method === "DELETE") && path.startsWith("/rest/")) {
       const auth = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "");
       const who = auth ? access.get(auth[1]) : undefined;
       if (!who) return send(res, 401, { errors: "unauthorized" });
@@ -185,10 +185,22 @@ ${Object.entries(F.USERS)
       } catch {
         return send(res, 400, { errors: "bad json" });
       }
-      posts.push({ path, user: who, body });
+      posts.push({ path, user: who, body, method: req.method! });
+      if (req.method === "DELETE") return send(res, 500, { errors: "MOCK: a DELETE reached Procore — this must never happen" });
       const pm = F.USERS[who].role !== "admin";
       const id = nextId++;
       const pidStr = String(F.WAITOKI_ID);
+      if (req.method === "PATCH" && new RegExp(`^/rest/v1\\.0/projects/${pidStr}/rfis/\\d+$`).test(path)) {
+        const rfiId = Number(path.split("/").pop());
+        const base = F.rfis.find((r) => r.id === rfiId);
+        if (!base) return send(res, 404, { errors: "not found" });
+        return send(res, 200, { ...base, ...(body.rfi ?? {}), id: rfiId });
+      }
+      if (req.method === "POST" && new RegExp(`^/rest/v1\\.0/projects/${pidStr}/rfis/\\d+/replies$`).test(path)) {
+        if (!body.reply?.body) return send(res, 422, { errors: { body: ["can't be blank"] } });
+        return send(res, 201, { id, body: body.reply.body, official: !!body.reply.official, created_by: { id: F.USERS[who].id, name: F.USERS[who].name } });
+      }
+      if (req.method !== "POST") return send(res, 404, { errors: `mock: no ${req.method} route for ${path}` });
       if (path === `/rest/v1.0/projects/${pidStr}/rfis`) {
         const r = body.rfi ?? {};
         const errs: Record<string, string[]> = {};

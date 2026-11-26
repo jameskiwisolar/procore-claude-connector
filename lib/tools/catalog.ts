@@ -65,7 +65,7 @@ function norm(s: string): string {
   return s.toLowerCase().replace(/[_/{}\-.]+/g, " ");
 }
 
-function tokens(q: string): string[] {
+export function tokens(q: string): string[] {
   return norm(q)
     .split(/\s+/)
     .filter((t) => t.length > 1 && !["the", "and", "for", "list", "show", "get", "all", "of", "on", "a", "an", "in", "to", "my"].includes(t));

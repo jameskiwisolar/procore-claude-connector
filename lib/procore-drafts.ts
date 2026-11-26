@@ -7,7 +7,7 @@
  * cannot be overridden. A person must open the draft in Procore to review and
  * submit it.
  *
- * Enabled only when ENABLE_DRAFTS=true; optionally limited to DRAFT_USERS.
+ * Enabled for everyone when ENABLE_DRAFTS=true, and always for FULL_ACCESS_USERS.
  */
 import { getConfig } from "./config";
 import { assertCompanyAllowed, ProcoreApiError, ReauthRequired, type Session } from "./procore";
@@ -29,16 +29,21 @@ export const DRAFT_ENDPOINTS: Record<DraftKind, RegExp> = {
 
 export class DraftsDisabled extends Error {}
 
+export type AccessLevel = "read" | "drafts" | "full";
+
+/** What this person may do: full access (named users), drafts (everyone, if enabled) or read-only. */
+export function accessLevel(email: string): AccessLevel {
+  const cfg = getConfig();
+  if (cfg.fullAccessUsers.includes(email.toLowerCase())) return "full";
+  return cfg.enableDrafts ? "drafts" : "read";
+}
+
 export function draftsEnabled(): boolean {
   return getConfig().enableDrafts;
 }
 
 export function assertMayDraft(session: Session): void {
-  const cfg = getConfig();
-  if (!cfg.enableDrafts) throw new DraftsDisabled("Creating drafts is switched off for this connector.");
-  if (cfg.draftUsers.length && !cfg.draftUsers.includes(session.user.email.toLowerCase())) {
-    throw new DraftsDisabled("Your account isn't set up to create drafts through Claude. Ask James to add you, or create it in Procore directly.");
-  }
+  if (accessLevel(session.user.email) === "read") throw new DraftsDisabled("Creating drafts is switched off for this connector.");
 }
 
 /** Pull Procore's validation messages out of an error body, without echoing anything huge. */

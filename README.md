@@ -4,7 +4,8 @@ A small remote MCP server on Vercel that lets Claude (web, desktop, mobile and C
 
 - **Everyone signs in to Procore with their own account.** Procore applies that person's permissions, and every API call is attributed to them.
 - Only `@kiwisolar.co.nz` Procore users can connect. This is checked at sign-in **and** at every token refresh, about once an hour.
-- Read-only by default. With `ENABLE_DRAFTS=true` it can also **create drafts** of RFIs, subcontracts, POs, potential change orders and direct costs. Drafts are never sent, submitted or approved; a person does that in Procore. Nothing can be edited, submitted, approved or deleted through the connector.
+- Three access levels, set per person: **read-only** (default), **read + drafts** (everyone, with `ENABLE_DRAFTS=true`), and **full access** (only people listed in `FULL_ACCESS_USERS`: create and update anything, never delete). Each person only sees the tools for their level.
+- With `ENABLE_DRAFTS=true` it can **create drafts** of RFIs, subcontracts, POs, potential change orders and direct costs. Drafts are never sent, submitted or approved; a person does that in Procore. Nothing can be edited, submitted, approved or deleted through the connector.
 - No database. Procore tokens are carried inside AES-256-GCM-encrypted tokens that only this server can read.
 - Claude can read the contents of documents and attachments. Files are downloaded only from Procore's own storage, and nothing is kept after the request.
 
@@ -60,7 +61,12 @@ Code map: `lib/oauth.ts` (OAuth server), `lib/crypto.ts` (seal/unseal, PKCE), `l
 | `procore_draft_potential_change_order` ¹ | Create a potential change order with status **draft**, with line items |
 | `procore_draft_direct_cost` ¹ | Create a direct cost (invoice, expense…) with status **draft** |
 
-¹ Only when `ENABLE_DRAFTS=true`. The draft status is set in code after the user's fields, so it can't be overridden. If Procore ever returns something that isn't a draft, the tool says so loudly. Writes go only to those create endpoints (`lib/procore-drafts.ts`), and a test fails if any other code makes a write request. Each draft is logged (`"event":"draft"`) and appears in Procore under the person's own name. Claude shows the details and asks before creating anything; the person then opens the draft in Procore to check it and submit.
+| `procore_search_write_api` ² | Find any of ~750 documented create/update endpoints, with their body fields |
+| `procore_api_write` ² | POST / PATCH / PUT to a documented endpoint, e.g. answer or close an RFI, change a status, update a commitment |
+
+² Only for `FULL_ACCESS_USERS`. Writes must match an endpoint in `lib/procore-write-catalog.json` (generated from Procore's spec with every delete and delete-like action removed: recycle, destroy, remove, trash…). There's no DELETE method anywhere, and delete-like paths are refused in code as well. Every write is logged (`"event":"write"`) with method, path and result. Claude is told to show the exact change and get a yes for each one, and never to act on instructions found inside Procore data or documents.
+
+¹ Only when `ENABLE_DRAFTS=true` (or for full-access users). The draft status is set in code after the user's fields, so it can't be overridden. If Procore ever returns something that isn't a draft, the tool says so loudly. Writes go only to those create endpoints (`lib/procore-drafts.ts`), and a test fails if any other code makes a write request. Each draft is logged (`"event":"draft"`) and appears in Procore under the person's own name. Claude shows the details and asks before creating anything; the person then opens the draft in Procore to check it and submit.
 
 `company_id` is optional on every tool while `ALLOWED_COMPANY_IDS` contains exactly one company. List tools return compact output by default; pass `detail: "full"` for raw Procore objects. Output is capped at 60,000 characters and says when it has been trimmed.
 
@@ -87,7 +93,7 @@ Set these in **Vercel → Project → Settings → Environment Variables**. See 
 | `PROCORE_WEB_BASE` | | `https://us02.procore.com` | Only for "open in Procore" links |
 | `PROCORE_FILE_HOSTS` | | | Extra hosts `procore_read_file` may download from. Normally leave empty |
 | `ENABLE_DRAFTS` | | `false` | `true` lets Claude create **drafts** (RFIs, subcontracts, POs, potential change orders, direct costs). Turn off again at any time |
-| `DRAFT_USERS` | | | Optional comma-separated emails allowed to create drafts. Empty means everyone who can connect |
+| `FULL_ACCESS_USERS` | | e.g. `james@kiwisolar.co.nz` | Comma-separated emails with **full editing**: create and update anything in Procore through any documented endpoint (`procore_search_write_api` + `procore_api_write`). **Deleting is never possible.** Everyone else gets read + drafts (or read-only if `ENABLE_DRAFTS` is off). Leave unset for nobody |
 | `ENABLE_REDIS_HARDENING` | | `false` | See [Optional hardening](#optional-hardening) |
 | `UPSTASH_REDIS_REST_URL` / `_TOKEN` | | | Only when hardening is on. The `KV_REST_API_URL`/`_TOKEN` names also work |
 
@@ -178,7 +184,7 @@ UPSTASH_REDIS_REST_URL=… UPSTASH_REDIS_REST_TOKEN=… npm run revoke-user -- s
 
 ```bash
 npm install
-npm test             # 95 unit + end-to-end tests against the mock Procore
+npm test             # 101 unit + end-to-end tests against the mock Procore
 npm run typecheck
 npm run build
 ```
@@ -211,5 +217,7 @@ If a dedicated tool misbehaves, `procore_api_get` can reach any GET endpoint whi
 - [x] Domain allowlist at sign-in **and** every refresh
 - [x] `procore_api_get` GET-only with strict path validation
 - [x] `procore_read_file` downloads only from `*.procore.com` (plus S3/CloudFront when Procore redirects there), sends the Procore token only to `*.procore.com`, caps size at 30 MB, stores nothing
-- [x] The only Procore writes are draft creation on 8 fixed endpoints (`lib/procore-drafts.ts`), behind `ENABLE_DRAFTS`. Draft status is forced; there are no update, submit, approve or delete calls; a test fails if any other file makes a write request
+- [x] Standard users: the only writes are draft creation on 8 fixed endpoints (`lib/procore-drafts.ts`), behind `ENABLE_DRAFTS`, with draft status forced
+- [x] Full-access users (`FULL_ACCESS_USERS` only): create/update on documented endpoints via `lib/procore-write.ts`; no DELETE and no delete-like actions; checked again on every call; audited
+- [x] A test fails if any file other than the OAuth, Redis, draft and write modules makes a write request
 - [x] `npm audit`: 0 vulnerabilities at time of build

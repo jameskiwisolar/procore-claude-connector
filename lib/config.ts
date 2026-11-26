@@ -18,7 +18,7 @@ export interface Config {
   allowedEmailDomains: string[];
   allowedCompanyIds: string[];
   enableDrafts: boolean;
-  draftUsers: string[];
+  fullAccessUsers: string[];
   allowedRedirectUris: string[];
   allowedCimdHosts: string[];
   redisUrl: string | null;
@@ -125,7 +125,7 @@ export function loadConfig(env: Env = process.env): Config {
     allowedEmailDomains,
     allowedCompanyIds,
     enableDrafts: env.ENABLE_DRAFTS?.trim().toLowerCase() === "true",
-    draftUsers: list(env.DRAFT_USERS).map((e) => e.toLowerCase()),
+    fullAccessUsers: list(env.FULL_ACCESS_USERS).map((e) => e.toLowerCase()),
     allowedRedirectUris,
     allowedCimdHosts,
     redisUrl: env.UPSTASH_REDIS_REST_URL?.trim() || env.KV_REST_API_URL?.trim() || null,
