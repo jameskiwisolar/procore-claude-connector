@@ -1,0 +1,44 @@
+{
+  "name": "procore-claude-connector",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Kiwi Solar read-only Procore connector for Claude (remote MCP server)",
+  "scripts": {
+    "dev": "next dev",
+    "mock-procore": "tsx test/mock-procore/run.ts",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "typecheck": "tsc --noEmit",
+    "keygen": "node -e \"console.log(require('crypto').randomBytes(32).toString('hex'))\"",
+    "check-deploy": "tsx scripts/check-deploy.ts",
+    "revoke-user": "tsx scripts/revoke-user.ts",
+    "dev:mock": "node --env-file=.env.mock node_modules/next/dist/bin/next dev",
+    "build-catalog": "tsx scripts/build-catalog.ts"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/server": "2.4.0",
+    "mammoth": "1.13.0",
+    "mcp-handler": "2.4.0",
+    "next": "16.4.6",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "read-excel-file": "9.3.14",
+    "unpdf": "2.1.0",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "26.6.6",
+    "@types/react": "19.3.0",
+    "@types/react-dom": "19.3.0",
+    "docx": "9.15.2",
+    "tsx": "4.23.15",
+    "typescript": "7.0.2",
+    "vitest": "5.1.1",
+    "write-excel-file": "4.1.1"
+  }
+}
